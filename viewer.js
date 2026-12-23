@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { createOpeningEffects } from './effects.js';
 import { createOpeningAudio } from './opening-audio.js';
+import { enableCardControls } from './card-controls.js';
 
 const viewer = document.querySelector('#viewer');
 const canvas = document.querySelector('#scene');
@@ -50,7 +51,24 @@ function shadowBoundsForMesh(mesh) {
   }]);
 }
 
-function configureSunShadows(renderer, scene) {
+const shadowFitRadius = 50;
+
+function clipShadowBounds(box, center, offset) {
+  if (box.isEmpty()) return false;
+  box.clampPoint(center, offset).sub(center);
+  const remaining = shadowFitRadius ** 2 - offset.lengthSq();
+  if (remaining < 0) return false;
+
+  // Clip each axis to the sphere's reach at the closest point on the other axes.
+  for (const axis of ['x', 'y', 'z']) {
+    const reach = Math.sqrt(remaining + offset[axis] ** 2);
+    box.min[axis] = Math.max(box.min[axis], center[axis] - reach);
+    box.max[axis] = Math.min(box.max[axis], center[axis] + reach);
+  }
+  return true;
+}
+
+function configureSunShadows(renderer, scene, camera) {
   let sun;
   scene.traverse(node => {
     if (node.isDirectionalLight) sun ??= node;
@@ -85,6 +103,8 @@ function configureSunShadows(renderer, scene) {
   const bounds = new THREE.Box3();
   const projected = new THREE.Box3();
   const transform = new THREE.Matrix4();
+  const cameraInLightSpace = new THREE.Vector3();
+  const offset = new THREE.Vector3();
   const lightPosition = new THREE.Vector3();
   const backward = new THREE.Vector3();
 
@@ -92,22 +112,28 @@ function configureSunShadows(renderer, scene) {
     scene.updateMatrixWorld(true);
     shadow.updateMatrices(sun);
     const view = shadowCamera.matrixWorldInverse;
+    cameraInLightSpace.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(view);
     bounds.makeEmpty();
     for (const { box, object, inverseBind, mesh } of casters) {
       transform.multiplyMatrices(view, mesh?.matrixWorld ?? object.matrixWorld);
       if (mesh) {
         transform.multiply(mesh.bindMatrixInverse).multiply(object.matrixWorld).multiply(inverseBind);
       }
-      bounds.union(projected.copy(box).applyMatrix4(transform));
+      projected.copy(box).applyMatrix4(transform);
+      if (clipShadowBounds(projected, cameraInLightSpace, offset)) bounds.union(projected);
     }
-    if (bounds.isEmpty()) return;
+    sun.castShadow = !bounds.isEmpty();
+    if (!sun.castShadow) return;
 
     // Include the floor in depth only. A caster's shadow has the same light-space
     // X/Y footprint at every height, even when the caster is outside the viewport.
     let farZ = bounds.min.z;
     if (floorBounds) {
       transform.multiplyMatrices(view, floor.matrixWorld);
-      farZ = Math.min(farZ, projected.copy(floorBounds).applyMatrix4(transform).min.z);
+      projected.copy(floorBounds).applyMatrix4(transform);
+      if (clipShadowBounds(projected, cameraInLightSpace, offset)) {
+        farZ = Math.min(farZ, projected.min.z);
+      }
     }
 
     // If any caster is behind the light, move it and its attached target upstream.
@@ -181,7 +207,7 @@ async function loadViewer() {
   let burstAge = 0;
   let burstActive = false;
   let interactive = false;
-  let drag = null;
+  let cardControls;
 
   function requestRender() {
     if (pendingFrame === null) pendingFrame = requestAnimationFrame(render);
@@ -195,6 +221,12 @@ async function loadViewer() {
     if (playing) {
       const previousClipTime = mixer.time;
       mixer.update(elapsed);
+      if (interactive) {
+        cardControls = enableCardControls(canvas, card, camera, status, () => {
+          renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
+          requestRender();
+        });
+      }
       renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
       for (const { time: landingTime, strength } of landings) {
         if (previousClipTime < landingTime && mixer.time >= landingTime) audio.land(strength);
@@ -223,6 +255,7 @@ async function loadViewer() {
     camera.projectionMatrix.elements[8] = shiftX * sourceAspect / camera.aspect;
     camera.projectionMatrix.elements[9] = shiftY;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    if (cardControls?.constrain()) renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
     requestRender();
   }
 
@@ -235,7 +268,7 @@ async function loadViewer() {
 
   // Apply the first frame before exposing Play, including animated parents.
   mixer.update(0);
-  const fitShadowCamera = configureSunShadows(renderer, scene);
+  const fitShadowCamera = configureSunShadows(renderer, scene, camera);
   // The card's closely spaced faces can shadow each other while it turns.
   card.traverse(node => {
     if (node.isMesh) node.receiveShadow = false;
@@ -248,7 +281,6 @@ async function loadViewer() {
     audio.finish();
     interactive = true;
     canvas.dataset.interactive = '';
-    status.textContent = 'Тяни влево или вправо, чтобы перевернуть открытку';
   });
 
   play.addEventListener('click', () => {
@@ -258,35 +290,6 @@ async function loadViewer() {
     playing = true;
     requestRender();
   }, { once: true });
-
-  // Blender's local +Y becomes local -Z in a standard Y-up Blender glTF export.
-  const cardAxis = new THREE.Vector3(0, 0, -1);
-  canvas.addEventListener('pointerdown', event => {
-    if (!interactive || drag || !event.isPrimary || event.button !== 0) return;
-    canvas.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, x: event.clientX, startX: event.clientX };
-    canvas.dataset.dragging = '';
-  });
-
-  canvas.addEventListener('pointermove', event => {
-    if (drag?.id !== event.pointerId) return;
-    const distance = event.clientX - drag.x;
-    drag.x = event.clientX;
-    if (status.textContent && Math.abs(drag.x - drag.startX) >= 8) status.textContent = '';
-    card.rotateOnAxis(cardAxis, distance * 2 * Math.PI / Math.max(canvas.clientWidth, 240));
-    renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
-    requestRender();
-  });
-
-  function endDrag(event) {
-    if (drag?.id !== event.pointerId) return;
-    drag = null;
-    delete canvas.dataset.dragging;
-  }
-
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    canvas.addEventListener(type, endDrag);
-  }
 
   resize();
   new ResizeObserver(resize).observe(viewer);

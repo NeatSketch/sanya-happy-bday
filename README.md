@@ -9,7 +9,9 @@ for example `./serve.sh 8080`. The viewer runs locally with Python 3
 and a modern WebGL 2 browser. Three.js 0.187.0 is bundled.
 
 Play runs the exported animation once and holds the last pose. Drag horizontally
-with a mouse or one finger to rotate the card. Replace `play.png` to change the
+with a mouse or one finger to rotate the card. Scroll or pinch to zoom up to 4×.
+Drag with the right mouse button or two fingers to pan within the viewport.
+Replace `play.png` to change the
 button artwork. A square PNG with transparency fits the provided button.
 Play unlocks Web Audio and starts the chime, orchestral build, and the sound
 of the falling box. Landing sounds follow the box's first impact and bounce.
@@ -38,6 +40,7 @@ and uses real-time shading.
 The exported directional light supplies the direct lighting. The first
 directional light also casts soft-filtered shadows, with bounds that follow
 the animated casters even when they are outside the viewing camera's frame,
+up to 50 meters from the camera,
 using a 512 × 512 map on coarse-pointer devices and 1024 × 1024 elsewhere.
 The map updates during playback and dragging. The `Floor` mesh receives
 shadows and is excluded from the caster pass. Decorative objects with the
