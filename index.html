@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Sanya</title>
+  <link rel="icon" href="./play.png" type="image/png">
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="viewer" aria-label="Interactive gift box">
+    <canvas id="scene" aria-label="3D gift box"></canvas>
+    <button id="play" type="button" aria-label="Play animation" hidden>
+      <img src="./play.png" alt="" draggable="false" width="192" height="192">
+    </button>
+    <div id="status" role="status">Loading scene…</div>
+  </main>
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>
