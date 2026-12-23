@@ -154,6 +154,7 @@ async function loadViewer() {
     ? cameras.find(candidate => activeCameraNode.getObjectById(candidate.id))
     : cameras.find(candidate => candidate.name === 'Camera') ?? cameras[0];
   const card = scene.getObjectByName('Card');
+  const box = scene.getObjectByName('Box');
 
   if (!camera || !card || gltf.animations.length === 0) {
     throw new Error('scene.glb needs a perspective camera, a Card object, and animation.');
@@ -168,7 +169,8 @@ async function loadViewer() {
     { time: (42 - 1) / frameRate, strength: 0.4 },
   ];
   const animationDuration = Math.max(...gltf.animations.map(clip => clip.duration));
-  const effects = createOpeningEffects(scene, scene.getObjectByName('Box') ?? scene);
+  if (box) box.visible = false;
+  const effects = createOpeningEffects(scene, box ?? scene);
   const audio = createOpeningAudio();
   scene.add(new THREE.AmbientLight(0xffffff, 0.35));
 
@@ -234,6 +236,10 @@ async function loadViewer() {
   // Apply the first frame before exposing Play, including animated parents.
   mixer.update(0);
   const fitShadowCamera = configureSunShadows(renderer, scene);
+  // The card's closely spaced faces can shadow each other while it turns.
+  card.traverse(node => {
+    if (node.isMesh) node.receiveShadow = false;
+  });
   const unfinished = new Set(actions);
   mixer.addEventListener('finished', ({ action }) => {
     unfinished.delete(action);
@@ -247,6 +253,7 @@ async function loadViewer() {
 
   play.addEventListener('click', () => {
     audio.playClick(openingTime, landings[0].time);
+    if (box) box.visible = true;
     play.hidden = true;
     playing = true;
     requestRender();
